@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Campus Reward</title>
+<style>
+body{margin:0;background:#fff;color:#111;font:16px/1.5 system-ui,sans-serif;padding:20px}
+main{max-width:480px;margin:auto}
+h1{font-size:1.6rem}
+h2{font-size:1.1rem;margin-top:28px}
+button{font:inherit;width:100%;padding:12px;border:0;border-radius:8px;background:#0f6b4f;color:#fff;cursor:pointer}
+button:disabled{background:#bbb;cursor:not-allowed}
+.card{border:1px solid #ccc;border-radius:8px;padding:16px;margin:16px 0}
+.points{font-size:2rem;font-weight:700}
+input{box-sizing:border-box;width:100%;font:inherit;padding:10px;border:1px solid #999;border-radius:8px;margin:4px 0 12px}
+p,li,small{overflow-wrap:anywhere}
+</style></head><body><main>
+<h1>Campus Reward</h1>
+<p>Setiap klaim mendapat 100 poin. Maksimal 3 kali klaim.</p>
+<button id="connect">1. Hubungkan wallet</button>
+<div class="card">
+  <div>Poin saya</div>
+  <div class="points" id="balance">–</div>
+  <div>Sudah klaim: <b id="count">–</b> dari 3 kali</div>
+</div>
+<label for="activity">Nama kegiatan</label>
+<input id="activity" maxlength="100" placeholder="Contoh: Praktikum pertemuan 16">
+<button id="claim" disabled>2. Klaim 100 poin</button>
+<p id="status" role="status">Hubungkan wallet terlebih dahulu.</p>
+<h2>Riwayat klaim</h2><ul id="history"><li>Belum ada data.</li></ul>
+<small>Wallet: <span id="wallet">belum terhubung</span><br>Total poin semua mahasiswa: <span id="total">–</span></small>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script>
+// GANTI dengan alamat contract hasil deploy Anda di Remix
+const ADDRESS = "ISI_ALAMAT_CONTRACT";
+const ABI = [
+ "function claimReward(string activity)",
+ "function rewardBalance(address) view returns (uint256)",
+ "function claimCount(address) view returns (uint256)",
+ "function totalDistributed() view returns (uint256)",
+ "event RewardClaimed(address indexed student, uint256 amount, string activity, uint256 timestamp)"
+];
+const $ = id => document.getElementById(id);
+const say = t => $("status").textContent = t;
+let contract, user, provider;
+
+async function connect() {
+  try {
+    if (!window.ethereum) return say("Wallet tidak ditemukan. Pasang MetaMask atau Rabby.");
+    if (!ethers.isAddress(ADDRESS)) return say("Isi dulu ADDRESS di index.html.");
+    await ethereum.request({ method: "eth_requestAccounts" });
+    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
+    provider = new ethers.BrowserProvider(ethereum);
+    const signer = await provider.getSigner();
+    user = await signer.getAddress();
+    contract = new ethers.Contract(ADDRESS, ABI, signer);
+    $("wallet").textContent = user;
+    $("connect").textContent = "Terhubung";
+    await refresh();
+    say("Wallet terhubung.");
+  } catch (e) { say("Gagal terhubung: " + (e.shortMessage || e.message)); }
+}
+
+async function refresh() {
+  const [bal, count, total] = await Promise.all([
+    contract.rewardBalance(user), contract.claimCount(user), contract.totalDistributed()]);
+  $("balance").textContent = bal;
+  $("total").textContent = total;
+  $("count").textContent = count;
+  $("claim").disabled = Number(count) >= 3;
+  try {
+    const from = Math.max(0, await provider.getBlockNumber() - 40000);
+    const logs = await contract.queryFilter(contract.filters.RewardClaimed(user), from);
+    $("history").replaceChildren(...logs.reverse().map(l => {
+      const li = document.createElement("li");
+      li.textContent = l.args.activity + " (" + new Date(Number(l.args.timestamp) * 1000).toLocaleString("id-ID") + ")";
+      return li;
+    }));
+    if (!logs.length) $("history").textContent = "Belum ada klaim.";
+  } catch { $("history").textContent = "Riwayat belum bisa dimuat."; }
+}
+
+async function claim() {
+  const activity = $("activity").value.trim();
+  if (!activity) return say("Tulis nama kegiatan dulu.");
+  $("claim").disabled = true;
+  try {
+    say("Periksa dan tanda tangani transaksi di wallet.");
+    const tx = await contract.claimReward(activity);
+    say("Menunggu konfirmasi: " + tx.hash);
+    await tx.wait();
+    $("activity").value = "";
+    await refresh();
+    say("Klaim berhasil, poin bertambah.");
+  } catch (e) {
+    say("Klaim gagal: " + (e.reason || e.shortMessage || e.message));
+    $("claim").disabled = false;
+  }
+}
+$("connect").onclick = connect;
+$("claim").onclick = claim;
+if (window.ethereum) {
+  ethereum.on("accountsChanged", () => location.reload());
+  ethereum.on("chainChanged", () => { if (user) location.reload(); });
+}
+</script></body></html>
